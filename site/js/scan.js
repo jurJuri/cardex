@@ -4,7 +4,7 @@ import * as S from './store.js';
 import { pic, addSheet, cardHref, refOf, back, go } from './views.js';
 import { html, el, $, icon, euro, euroOr, actions, chips, onChips, sheet, sheetOpen, toast, buzz } from './ui.js';
 
-const W = 192, H = 256, LW = 448, LH = 352, SURE = .62, MAYBE = .5;
+const W = 192, H = 256, LW = 448, LH = 352, SURE = .84, MAYBE = .77; // real cards score .79 to .98, tables and other things up to .73
 let worker, ready, seq = 0;
 const wait = new Map();
 const call = (t, m = {}, tr = []) => new Promise((ok, no) => { const id = ++seq; wait.set(id, [ok, no]); worker.postMessage({ id, t, ...m }, tr); });
@@ -45,14 +45,14 @@ export function openScanner() {
   const p = el(html`<div class="scan" role="dialog" aria-label="Scan a card"><video playsinline muted autoplay></video>
     <div class="guide"><i></i><i></i><i></i><i></i></div>
     <div class="top"><button class="round" data-act="close" aria-label="Close scanner">${icon('close')}</button><span class="gap" aria-live="polite"></span><button class="round" data-act="torch" aria-label="Light" hidden>${icon('bolt')}</button><button class="round" data-act="photo" aria-label="Use a photo">${icon('photo')}</button></div>
-    <p class="hint" aria-live="polite"></p><section class="found" aria-live="polite"></section><input type="file" accept="image/*" hidden></div>`);
+    <div class="hint"><p aria-live="polite"></p><button class="btn" data-act="near" hidden>See closest matches</button></div><section class="found" aria-live="polite"></section><input type="file" accept="image/*" hidden></div>`);
   document.body.append(p);
-  const video = $('video', p), guide = $('.guide', p), hint = $('.hint', p), found = $('.found', p);
-  let stream, alive = true, box, cur = null, added = 0, worth = 0, votes = [], misses = 0, photo = null, skip = -1;
+  const video = $('video', p), guide = $('.guide', p), hint = $('.hint p', p), near = $('[data-act=near]', p), found = $('.found', p);
+  let stream, alive = true, box, cur = null, added = 0, worth = 0, votes = [], misses = 0, photo = null, skip = -1, last = null;
 
   const layout = () => {
     const w = Math.min(p.clientWidth, 620), h = p.clientHeight, gh = Math.min(w * .74 * 1.4, h * .55), gw = gh / 1.4, l = (p.clientWidth - gw) / 2, t = Math.max(68, h * .105);
-    Object.assign(guide.style, { width: `${gw}px`, height: `${gh}px`, left: `${l}px`, top: `${t}px` }); hint.style.top = `${t + gh + 18}px`;
+    Object.assign(guide.style, { width: `${gw}px`, height: `${gh}px`, left: `${l}px`, top: `${t}px` }); $('.hint', p).style.top = `${t + gh + 18}px`;
     box = [l, t, gw, gh];
   };
   new ResizeObserver(layout).observe(p); layout();
@@ -103,6 +103,7 @@ export function openScanner() {
     const r = rect(), top = await match(video, [r, grow(r, .88), grow(r, 1.14)]);
     if (!alive || photo) return;
     const [i, s] = top[0];
+    last = top; near.hidden = !!cur || misses < 24 || s < .6;
     if (s < MAYBE) { misses++; votes = []; if (!cur) say(misses > 25 ? 'Hold the card flat, fill the frame, avoid glare' : 'Fit the card in the frame'); if (misses > 3) { guide.classList.remove('hit'); skip = -1; } return; }
     misses = 0; votes.push(i); if (votes.length > 4) votes.shift();
     const same = votes.filter(v => v === i).length;
@@ -128,7 +129,7 @@ export function openScanner() {
   function show(i, top) {
     const f = D.card(i).finishes;
     cur = { i, seen: i, lang: D.isJa(i) ? 'ja' : 'en', list: top.map(t => t[0]), scores: new Map(top), fin: f[Math.max(0, f.findIndex((_, k) => D.price(i, k).now))], sum: 0, looks: 0, fixed: false, done: 0 };
-    buzz(20); draw(); found.classList.add('in');
+    near.hidden = true; buzz(20); draw(); found.classList.add('in');
   }
   function draw() {
     const { i, lang, fin } = cur, c = D.card(i, lang), pr = D.price(i, D.finIndex(i, fin)), have = S.group(refOf(i, lang))?.qty ?? 0;
@@ -141,13 +142,13 @@ export function openScanner() {
   }
   const count = () => { $('.gap', p).textContent = added ? `${added} added · ${euro(worth)}` : ''; };
   const dismiss = () => { skip = cur?.seen ?? -1; cur = null; votes = []; found.classList.remove('in'); guide.classList.remove('hit'); if (photo) { photo = null; video.play().catch(() => {}); if (!stream) problem('No camera', 'Choose another photo, or search by name.', true); } };
-  function others() {
-    const n = el(html`<div><h2 class="sheet-title">Which card is it?</h2><div class="grid pickgrid">${cur.list.map(k => html`<button class="tile" data-act="pick" data-k="${k}">${pic(k, cur.lang, 'low', true)}<span class="n">${D.card(k).name}</span><small>${D.setOf(k).n}</small><small>${D.numberText(k)}${D.numberText(k) ? ' · ' : ''}${euroOr(D.basePrice(k).now)}</small></button>`)}</div><a class="btn wide" href="#/search" style="margin-top:20px">${icon('search')}Search by name</a></div>`);
+  function others(list = cur.list, lang = cur?.lang) {
+    const n = el(html`<div><h2 class="sheet-title">Which card is it?</h2><div class="grid pickgrid">${list.map(k => html`<button class="tile" data-act="pick" data-k="${k}">${pic(k, lang, 'low', true)}<span class="n">${D.card(k).name}</span><small>${D.setOf(k).n}</small><small>${D.numberText(k)}${D.numberText(k) ? ' · ' : ''}${euroOr(D.basePrice(k).now)}</small></button>`)}</div><a class="btn wide" href="#/search" style="margin-top:20px">${icon('search')}Search by name</a></div>`);
     const s = sheet(n, { cls: 'tall', label: 'Which card is it?' });
-    actions(n, { pick: b => { const k = +b.dataset.k, f = D.card(k).finishes; Object.assign(cur, { i: k, fin: f[Math.max(0, f.findIndex((_, j) => D.price(k, j).now))], done: 0, lang: D.isJa(k) ? 'ja' : D.langsOf(k).includes(cur.lang) ? cur.lang : 'en' }); s.close(); draw(); } });
+    actions(n, { pick: b => { const k = +b.dataset.k; if (!cur) { show(k, last); s.close(); return; } const f = D.card(k).finishes; Object.assign(cur, { i: k, fin: f[Math.max(0, f.findIndex((_, j) => D.price(k, j).now))], done: 0, lang: D.isJa(k) ? 'ja' : D.langsOf(k).includes(cur.lang) ? cur.lang : 'en' }); s.close(); draw(); } });
   }
   actions(p, {
-    close: back, dismiss, other: others, retry: begin,
+    close: back, dismiss, other: () => others(), near: () => others(last.map(t => t[0]), 'en'), retry: begin,
     open: () => go(cardHref(refOf(cur.i, cur.lang))),
     add: () => {
       const c = cur, v = D.price(c.i, D.finIndex(c.i, c.fin)).now, id = S.addCard({ id: D.cardKey(c.i), lang: c.lang, fin: c.fin });
@@ -169,10 +170,10 @@ export function openScanner() {
       const w = im.width, h = im.height, full = Math.min(w, h / 1.4), rects = [[0, 0, w, h]];
       for (const k of [1, .85, .7, .55, .42]) for (const [dx, dy] of k > .9 ? [[0, 0]] : [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) { const cw = full * k, ch = cw * 1.4; rects.push([Math.max(0, (w - cw) / 2 + dx * cw * .16), (h - ch) / 2 + dy * ch * .13, cw, ch]); }
       const best = new Map(); let where = rects[0], hi = 0;
-      for (const r of rects) { const t = await match(im, [r]); if (t[0][1] > hi) { hi = t[0][1]; where = r; } for (const [i, s] of t) best.set(i, Math.max(s, best.get(i) ?? 0)); if (hi > .85) break; }
+      for (const r of rects) { const t = await match(im, [r]); if (t[0][1] > hi) { hi = t[0][1]; where = r; } for (const [i, s] of t) best.set(i, Math.max(s, best.get(i) ?? 0)); if (hi > .9) break; }
       if (!alive) return;
       const top = [...best].sort((a, b) => b[1] - a[1]).slice(0, 12);
-      if (top[0][1] < MAYBE) { toast('No card found in that photo. Try one where the card fills the picture.'); dismiss(); say(''); return; }
+      if (top[0][1] < MAYBE - .04) { toast('No card found in that photo. Try one where the card fills the picture.'); dismiss(); say(''); return; }
       say(''); show(top[0][0], top); await readLanguage(im, where);
     } catch (x) { console.error(x); toast('That photo could not be opened'); dismiss(); }
   };

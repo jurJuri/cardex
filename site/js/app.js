@@ -70,6 +70,11 @@ async function start() {
   await route();
   booted = true;
   sync.now();
-  if ('serviceWorker' in navigator && !/^(localhost|127\.)/.test(location.hostname) || new URLSearchParams(location.search).has('sw')) navigator.serviceWorker?.register('sw.js');
+  if ('serviceWorker' in navigator && !/^(localhost|127\.)/.test(location.hostname) || new URLSearchParams(location.search).has('sw')) {
+    // On the very first visit the card list arrives before the offline helper runs, so store it now.
+    const keep = () => { const u = JSON.parse(localStorage.getItem('dataUrls') || '[]'); if (u[1]) [`data/catalog.json${u[0]}`, `data/prices.json${u[1]}`].forEach(x => fetch(x).catch(() => {})); };
+    if (!navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', keep, { once: true });
+    navigator.serviceWorker.register('sw.js').catch(e => console.error(e));
+  }
 }
 start();
