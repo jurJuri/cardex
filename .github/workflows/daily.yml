@@ -1,0 +1,36 @@
+# Refreshes prices and adds new cards every morning, then publishes the site to gh-pages.
+name: Daily update
+on:
+  schedule: [{ cron: '17 4 * * *' }]
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write, actions: write }
+concurrency: { group: daily, cancel-in-progress: false }
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: gh-pages, path: live }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund
+        working-directory: tools
+      - name: Update cards and prices
+        run: |
+          mkdir -p state && cp -r live/_state/. state/
+          node tools/sync.mjs state
+          node tools/build.mjs state site
+          node tools/fingerprints.mjs state site
+      - name: Publish
+        run: |
+          rm -rf out && cp -r site out && mkdir out/_state && cp -r state/. out/_state/ && touch out/.nojekyll
+          cd out && git init -q -b gh-pages && git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Site and prices $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
+      - name: Keep the daily schedule switched on
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/daily.yml/enable" || true
+        env: { GH_TOKEN: '${{ github.token }}' }
